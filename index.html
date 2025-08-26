@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Circular Countdown Timer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Custom focus styles for accessibility and aesthetics */
+        .custom-focus:focus {
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.5);
+        }
+        .time-input::-webkit-outer-spin-button,
+        .time-input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        .time-input[type=number] {
+            -moz-appearance: textfield;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex items-center justify-center min-h-screen antialiased">
+
+    <div class="w-full max-w-md mx-auto p-4 md:p-8">
+        <div class="bg-gray-800 rounded-3xl shadow-2xl p-6 md:p-8">
+            <h1 class="text-3xl font-bold text-center text-cyan-400 mb-6">Countdown Timer</h1>
+
+            <!-- Timer Display -->
+            <div class="relative w-64 h-64 md:w-80 md:h-80 mx-auto mb-6">
+                <canvas id="timerCanvas" class="absolute top-0 left-0"></canvas>
+                <div id="timeDisplay" class="absolute inset-0 flex items-center justify-center text-5xl md:text-6xl font-semibold tracking-tighter text-gray-100">
+                    00:00
+                </div>
+            </div>
+
+            <!-- Time Input Fields -->
+            <div id="inputContainer" class="flex justify-center items-center gap-4 mb-6">
+                <div>
+                    <label for="minutes" class="block text-sm font-medium text-gray-400 text-center">Minutes</label>
+                    <input type="number" id="minutes" min="0" max="999" placeholder="00" class="time-input custom-focus mt-1 bg-gray-700 text-white w-24 h-16 text-4xl text-center rounded-xl border-2 border-transparent focus:border-cyan-500 transition">
+                </div>
+                <span class="text-4xl font-bold text-gray-500 mt-6">:</span>
+                <div>
+                    <label for="seconds" class="block text-sm font-medium text-gray-400 text-center">Seconds</label>
+                    <input type="number" id="seconds" min="0" placeholder="00" class="time-input custom-focus mt-1 bg-gray-700 text-white w-24 h-16 text-4xl text-center rounded-xl border-2 border-transparent focus:border-cyan-500 transition">
+                </div>
+            </div>
+
+            <!-- Control Buttons -->
+            <div class="grid grid-cols-2 gap-4">
+                <button id="startPauseBtn" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-4 px-4 rounded-xl custom-focus transition-all duration-200 ease-in-out transform active:scale-95">
+                    Start
+                </button>
+                <button id="resetBtn" class="w-full bg-gray-600 hover:bg-gray-500 text-white font-bold py-4 px-4 rounded-xl custom-focus transition-all duration-200 ease-in-out transform active:scale-95">
+                    Reset
+                </button>
+            </div>
+        </div>
+        <footer class="text-center text-gray-600 mt-6 text-sm">
+            <p>A simple and elegant timer.</p>
+        </footer>
+    </div>
+
+    <script>
+        // --- DOM Element Selection ---
+        const canvas = document.getElementById('timerCanvas');
+        const ctx = canvas.getContext('2d');
+        const timeDisplay = document.getElementById('timeDisplay');
+        const minutesInput = document.getElementById('minutes');
+        const secondsInput = document.getElementById('seconds');
+        const startPauseBtn = document.getElementById('startPauseBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const inputContainer = document.getElementById('inputContainer');
+
+        // --- State Management ---
+        let totalSeconds = 0;
+        let secondsRemaining = 0;
+        let animationFrameId;
+        let timerState = 'idle'; // 'idle', 'running', 'paused'
+        let startTime;
+        let pauseTime;
+        let elapsedPausedTime = 0;
+
+        // --- Audio Setup ---
+        const synth = new Tone.Synth({
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.005, decay: 0.1, sustain: 0.3, release: 1 }
+        }).toDestination();
+
+        // --- Canvas Drawing Logic ---
+        function setupCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            const parent = canvas.parentElement;
+            const size = Math.min(parent.clientWidth, parent.clientHeight);
+            canvas.width = size * dpr;
+            canvas.height = size * dpr;
+            canvas.style.width = `${size}px`;
+            canvas.style.height = `${size}px`;
+            ctx.scale(dpr, dpr);
+            drawTimer(0); // Initial draw
+        }
+
+        function drawTimer(progress) {
+            const size = canvas.width / (window.devicePixelRatio || 1);
+            const center = size / 2;
+            const radius = center - 10;
+            const lineWidth = 12;
+
+            if (radius <= 0) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                return;
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Draw the background track
+            ctx.beginPath();
+            ctx.arc(center, center, radius, 0, 2 * Math.PI);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+            ctx.lineWidth = lineWidth;
+            ctx.stroke();
+
+            // 2. Draw the progress arc
+            if (progress > 0) {
+                ctx.beginPath();
+                const startAngle = -Math.PI / 2; // Start at the top (12 o'clock)
+                const endAngle = startAngle + (progress * 2 * Math.PI); 
+                ctx.arc(center, center, radius, startAngle, endAngle, false); // `false` for clockwise
+                ctx.strokeStyle = '#22d3ee'; // Cyan color
+                ctx.lineWidth = lineWidth;
+                ctx.lineCap = 'round';
+                ctx.stroke();
+            }
+        }
+
+        // --- Timer Core Logic ---
+        function timerLoop() {
+            if (timerState !== 'running') return;
+
+            const now = Date.now();
+            const elapsedMilliseconds = now - startTime - elapsedPausedTime;
+            secondsRemaining = totalSeconds - Math.floor(elapsedMilliseconds / 1000);
+
+            if (secondsRemaining <= 0) {
+                secondsRemaining = 0;
+                updateDisplay();
+                drawTimer(1);
+                endTimer();
+                return;
+            }
+
+            const progress = elapsedMilliseconds / (totalSeconds * 1000);
+            updateDisplay();
+            drawTimer(progress);
+            
+            animationFrameId = requestAnimationFrame(timerLoop);
+        }
+
+        function startTimer() {
+            if (timerState === 'idle') {
+                const minutes = parseInt(minutesInput.value) || 0;
+                const seconds = parseInt(secondsInput.value) || 0;
+                totalSeconds = (minutes * 60) + seconds;
+
+                if (totalSeconds <= 0) {
+                    inputContainer.animate([
+                        { transform: 'translateX(0px)' },
+                        { transform: 'translateX(-5px)' },
+                        { transform: 'translateX(5px)' },
+                        { transform: 'translateX(0px)' }
+                    ], { duration: 300, easing: 'ease-in-out' });
+                    return;
+                }
+                secondsRemaining = totalSeconds; 
+                startTime = Date.now();
+                elapsedPausedTime = 0;
+            }
+
+            if (timerState === 'paused') {
+                elapsedPausedTime += Date.now() - pauseTime;
+            }
+
+            timerState = 'running';
+            startPauseBtn.textContent = 'Pause';
+            startPauseBtn.classList.remove('bg-cyan-600', 'hover:bg-cyan-500');
+            startPauseBtn.classList.add('bg-orange-600', 'hover:bg-orange-500');
+            inputContainer.style.display = 'none';
+            timeDisplay.style.display = 'flex';
+            
+            animationFrameId = requestAnimationFrame(timerLoop);
+        }
+
+        function pauseTimer() {
+            if (timerState !== 'running') return;
+            timerState = 'paused';
+            pauseTime = Date.now();
+            cancelAnimationFrame(animationFrameId);
+            startPauseBtn.textContent = 'Resume';
+            startPauseBtn.classList.remove('bg-orange-600', 'hover:bg-orange-500');
+            startPauseBtn.classList.add('bg-cyan-600', 'hover:bg-cyan-500');
+        }
+
+        function resetTimer() {
+            cancelAnimationFrame(animationFrameId);
+            timerState = 'idle';
+            totalSeconds = 0;
+            secondsRemaining = 0;
+            minutesInput.value = '';
+            secondsInput.value = '';
+            startPauseBtn.textContent = 'Start';
+            startPauseBtn.classList.remove('bg-orange-600', 'hover:bg-orange-500');
+            startPauseBtn.classList.add('bg-cyan-600', 'hover:bg-cyan-500');
+            inputContainer.style.display = 'flex';
+            drawTimer(0);
+            updateDisplay();
+        }
+
+        function endTimer() {
+            try {
+                Tone.start();
+                const now = Tone.now();
+                synth.triggerAttackRelease("C5", "8n", now);
+                synth.triggerAttackRelease("G5", "8n", now + 0.2);
+            } catch (error) {
+                console.error("Could not play sound:", error);
+            }
+            resetTimer();
+        }
+
+        // --- UI Updates ---
+        function updateDisplay() {
+            const minutes = Math.floor(secondsRemaining / 60);
+            const seconds = secondsRemaining % 60;
+            timeDisplay.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        }
+        
+        // --- Event Listeners ---
+        startPauseBtn.addEventListener('click', () => {
+            if (timerState === 'running') {
+                pauseTimer();
+            } else {
+                startTimer();
+            }
+        });
+
+        resetBtn.addEventListener('click', resetTimer);
+        
+        secondsInput.addEventListener('input', () => {
+            const mins = parseInt(minutesInput.value) || 0;
+            const secs = parseInt(secondsInput.value) || 0;
+
+            if (secs >= 60) {
+                const additionalMins = Math.floor(secs / 60);
+                const remainingSecs = secs % 60;
+                
+                minutesInput.value = mins + additionalMins;
+                requestAnimationFrame(() => {
+                    secondsInput.value = String(remainingSecs).padStart(2, '0');
+                });
+            }
+        });
+
+        // --- Initial Setup ---
+        window.addEventListener('load', () => {
+            setupCanvas();
+            updateDisplay();
+        });
+        window.addEventListener('resize', setupCanvas);
+
+    </script>
+</body>
+</html>
